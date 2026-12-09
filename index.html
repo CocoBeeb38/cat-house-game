@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>House Cat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+    #hud, #hint { position: fixed; z-index: 1; color: white; background: #1c2638cc; user-select: none; pointer-events: none; }
+    #hud { top: 16px; left: 16px; padding: 12px 16px; border-radius: 12px; line-height: 1.5; }
+    #hud strong { color: #ffe59a; }
+    #hint { bottom: 16px; left: 50%; transform: translateX(-50%); padding: 9px 14px; border-radius: 20px; white-space: nowrap; }
+    #menu { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: #101725cc; }
+    #menu.hidden { display: none; }
+    #menu-panel { width: min(420px, calc(100vw - 32px)); padding: 24px; border-radius: 18px; color: white; background: #25334a; box-shadow: 0 16px 50px #0007; }
+    #menu-panel h1 { margin: 0 0 8px; }
+    #menu-panel p { color: #d3deea; line-height: 1.5; }
+    #seed-input { width: 100%; margin: 8px 0 12px; padding: 11px; border: 1px solid #71829a; border-radius: 8px; color: white; background: #172235; font: inherit; }
+    .menu-buttons { display: flex; gap: 8px; }
+    .menu-buttons button { flex: 1; padding: 11px; border: 0; border-radius: 8px; color: #1c2638; background: #ffe59a; font: inherit; font-weight: 700; cursor: pointer; }
+    .menu-buttons button.secondary { background: #c9d6e5; }
+  </style>
+</head>
+<body>
+  <div id="menu">
+    <div id="menu-panel">
+      <h1>House Cat 🐾</h1>
+      <p>Use a seed to generate the same house and yard again.</p>
+      <form id="seed-form">
+        <label for="seed-input">Generation seed</label>
+        <input id="seed-input" autocomplete="off" maxlength="40">
+        <div class="menu-buttons">
+          <button type="submit">Play with seed</button>
+          <button type="button" class="secondary" id="random-seed">Random seed</button>
+        </div>
+      </form>
+      <p>WASD move · Space jump / wall jump · Shift sprint<br>E interact, pick up, or throw · Move mouse to look</p>
+      <div class="menu-buttons"><button type="button" id="start-game">Start</button></div>
+    </div>
+  </div>
+  <div id="hud"><strong>House Cat 🐾</strong><br>WASD move · Space jump / wall jump · Shift sprint<br>E interact · Mouse look · Esc releases mouse</div>
+  <div id="hint">Click to capture the mouse. Press E near things to interact!</div>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+  <script type="module">
+    import * from "THREE_PLACEHOLDER";
+  </script>
+</body>
+</html>
