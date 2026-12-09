@@ -1,0 +1,1718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>House Cat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+
+    #hud, #hint {
+      position: fixed;
+      z-index: 1;
+      color: white;
+      background: #1c2638cc;
+      user-select: none;
+      pointer-events: none;
+    }
+    #hud {
+      top: 16px;
+      left: 16px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      line-height: 1.5;
+    }
+    #hud strong { color: #ffe59a; }
+    #hint {
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 9px 14px;
+      border-radius: 20px;
+      white-space: nowrap;
+    }
+
+    #menu {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      display: grid;
+      place-items: center;
+      background: #101725cc;
+    }
+    #menu.hidden { display: none; }
+    #menu-panel {
+      width: min(420px, calc(100vw - 32px));
+      padding: 24px;
+      border-radius: 18px;
+      color: white;
+      background: #25334a;
+      box-shadow: 0 16px 50px #0007;
+    }
+    #menu-panel h1 { margin: 0 0 8px; }
+    #menu-panel p { color: #d3deea; line-height: 1.5; }
+    #seed-input {
+      width: 100%;
+      margin: 8px 0 12px;
+      padding: 11px;
+      border: 1px solid #71829a;
+      border-radius: 8px;
+      color: white;
+      background: #172235;
+      font: inherit;
+    }
+    .menu-buttons { display: flex; gap: 8px; }
+    .menu-buttons button {
+      flex: 1;
+      padding: 11px;
+      border: 0;
+      border-radius: 8px;
+      color: #1c2638;
+      background: #ffe59a;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .menu-buttons button.secondary { background: #c9d6e5; }
+  </style>
+</head>
+<body>
+  <div id="menu">
+    <div id="menu-panel">
+      <h1>House Cat 🐾</h1>
+      <p>Use a seed to generate the same house and yard again.</p>
+      <form id="seed-form">
+        <label for="seed-input">Generation seed</label>
+        <input id="seed-input" autocomplete="off" maxlength="40">
+        <div class="menu-buttons">
+          <button type="submit">Play with seed</button>
+          <button type="button" class="secondary" id="random-seed">Random seed</button>
+        </div>
+      </form>
+      <p>WASD move · Space jump / wall jump · Shift sprint<br>
+         E interact, pick up, or throw · Move mouse to look</p>
+      <div class="menu-buttons">
+        <button type="button" id="start-game">Start</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="hud">
+    <strong>House Cat 🐾</strong><br>
+    WASD move · Space jump / wall jump · Shift sprint<br>
+    E interact · Mouse look · Esc releases mouse
+  </div>
+  <div id="hint">Click to capture the mouse. Press E near things to interact!</div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    // Procedural audio. It starts after the Start button is clicked.
+    let audioContext = null;
+    let masterGain = null;
+    let musicGain = null;
+    let musicTimer = null;
+
+    function startAudio() {
+      if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+        masterGain = audioContext.createGain();
+        masterGain.gain.value = 0.3;
+        masterGain.connect(audioContext.destination);
+
+        musicGain = audioContext.createGain();
+        musicGain.gain.value = 0.045;
+        musicGain.connect(masterGain);
+
+        startMusic();
+      } else if (audioContext.state === "suspended") {
+        audioContext.resume();
+      }
+    }
+
+    function playTone(frequency, duration, volume = 0.1, type = "sine", delay = 0) {
+      if (!audioContext || !masterGain) return;
+
+      const start = audioContext.currentTime + delay;
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+
+      oscillator.type = type;
+      oscillator.frequency.setValueAtTime(frequency, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(volume, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+      oscillator.connect(gain);
+      gain.connect(masterGain);
+      oscillator.start(start);
+      oscillator.stop(start + duration + 0.04);
+    }
+
+    function startMusic() {
+      if (musicTimer) return;
+
+      const notes = [261.63, 329.63, 392, 329.63, 293.66, 349.23, 440, 349.23];
+      let noteIndex = 0;
+
+      musicTimer = setInterval(() => {
+        if (!audioContext || audioContext.state !== "running") return;
+
+        const start = audioContext.currentTime;
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+
+        oscillator.type = "triangle";
+        oscillator.frequency.value = notes[noteIndex % notes.length];
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.11, start + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.55);
+
+        oscillator.connect(gain);
+        gain.connect(musicGain);
+        oscillator.start(start);
+        oscillator.stop(start + 0.6);
+        noteIndex++;
+      }, 650);
+    }
+
+    const playJumpSound = () => {
+      playTone(260, 0.12, 0.1, "sine");
+      playTone(420, 0.16, 0.07, "triangle", 0.06);
+    };
+    const playWallJumpSound = () => {
+      playTone(220, 0.12, 0.09, "triangle");
+      playTone(480, 0.17, 0.08, "sine", 0.06);
+    };
+    const playLandSound = () => playTone(100, 0.08, 0.075, "triangle");
+    const playInteractSound = () => {
+      playTone(520, 0.08, 0.09, "sine");
+      playTone(760, 0.1, 0.06, "triangle", 0.055);
+    };
+    const playThrowSound = () => {
+      playTone(180, 0.12, 0.1, "triangle");
+      playTone(120, 0.18, 0.065, "sine", 0.08);
+    };
+    const playFootstepSound = () => playTone(75, 0.055, 0.035, "triangle");
+
+    // Wait for the seed before generating anything, so changing it does not reload the tab.
+    const params = new URLSearchParams(location.search);
+    const seedInput = document.querySelector("#seed-input");
+    const menu = document.querySelector("#menu");
+
+    function makeRandomSeed() {
+      if (globalThis.crypto?.getRandomValues) {
+        return crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
+      }
+      return `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`;
+    }
+
+    let storedSeed = "";
+    try {
+      storedSeed = localStorage.getItem("houseCatSeed") || "";
+    } catch {
+      // Local storage may be unavailable.
+    }
+    seedInput.value = params.get("seed") || storedSeed || makeRandomSeed();
+
+    const seedText = await new Promise((resolve) => {
+      function begin(event) {
+        event?.preventDefault();
+        const seed = seedInput.value.trim() || makeRandomSeed();
+
+        try {
+          localStorage.setItem("houseCatSeed", seed);
+        } catch {
+          // The URL still records the seed if storage is unavailable.
+        }
+
+        const url = new URL(location.href);
+        url.searchParams.set("seed", seed);
+        history.replaceState(null, "", url);
+
+        startAudio();
+        menu.classList.add("hidden");
+        resolve(seed);
+      }
+
+      document.querySelector("#seed-form").addEventListener("submit", begin);
+      document.querySelector("#start-game").addEventListener("click", begin);
+      document.querySelector("#random-seed").addEventListener("click", () => {
+        seedInput.value = makeRandomSeed();
+      });
+    });
+
+    function hashSeed(text) {
+      let hash = 2166136261;
+      for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return hash >>> 0;
+    }
+
+    let rngState = hashSeed(seedText) || 1;
+
+    function rand() {
+      rngState += 0x6D2B79F5;
+      let value = rngState;
+      value = Math.imul(value ^ (value >>> 15), value | 1);
+      value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    }
+
+    const random = (min, max) => min + rand() * (max - min);
+    const pick = (items) => items[Math.floor(rand() * items.length)];
+
+    function shuffle(items) {
+      const result = [...items];
+      for (let i = result.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [result[i], result[j]] = [result[j], result[i]];
+      }
+      return result;
+    }
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9ec9e8);
+    scene.fog = new THREE.Fog(0x9ec9e8, 70, 165);
+
+    const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, 220);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xe4f4ff, 0x806044, 2));
+
+    const sun = new THREE.DirectionalLight(0xffedcf, 3);
+    sun.position.set(-16, 28, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -75;
+    sun.shadow.camera.right = 75;
+    sun.shadow.camera.top = 75;
+    sun.shadow.camera.bottom = -75;
+    scene.add(sun);
+
+    const mat = (color, roughness = 0.85, side = THREE.FrontSide) =>
+      new THREE.MeshStandardMaterial({ color, roughness, side });
+
+    const solids = [];
+    const cameraBlockers = [];
+    const doors = [];
+    const balls = [];
+    const npcCats = [];
+
+    function box(name, size, pos, color, options = {}) {
+      const {
+        solid = false,
+        walkable = solid,
+        cameraBlocker = false,
+        doubleSided = false
+      } = options;
+
+      const material = typeof color === "number"
+        ? mat(color, 0.85, doubleSided ? THREE.DoubleSide : THREE.FrontSide)
+        : color;
+
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(size[0], size[1], size[2]),
+        material
+      );
+      mesh.name = name;
+      mesh.position.set(...pos);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+
+      const [w, h, d] = size;
+      const [x, y, z] = pos;
+      if (solid) {
+        solids.push({
+          minX: x - w / 2, maxX: x + w / 2,
+          minY: y - h / 2, maxY: y + h / 2,
+          minZ: z - d / 2, maxZ: z + d / 2,
+          walkable
+        });
+      }
+      if (cameraBlocker) cameraBlockers.push(mesh);
+      return mesh;
+    }
+
+    // Random house with 2–5 floors.
+    const floorCount = 2 + Math.floor(rand() * 4);
+    const columns = 3;
+    const rows = 2;
+    const roomW = 14;
+    const roomD = 14;
+    const houseW = columns * roomW;
+    const houseD = rows * roomD;
+    const halfW = houseW / 2;
+    const halfD = houseD / 2;
+    const floorHeight = 5.2;
+    const wallHeight = 5.0;
+    const roofY = floorCount * floorHeight - 0.08;
+
+    const wallColor = pick([0xf1dfc5, 0xe9d5bd, 0xdce5d2, 0xe4d8ed]);
+    const floorColor = pick([0xb78a60, 0x9e795c, 0xc39a6f, 0x9b8064]);
+
+    const yardBounds = {
+      minX: -72,
+      maxX: 72,
+      minZ: -145,
+      maxZ: -halfD - 0.7
+    };
+
+    function keepInYard(x, z) {
+      return {
+        x: THREE.MathUtils.clamp(x, yardBounds.minX, yardBounds.maxX),
+        z: THREE.MathUtils.clamp(z, yardBounds.minZ, yardBounds.maxZ)
+      };
+    }
+
+    const wallOptions = {
+      solid: true,
+      walkable: false,
+      cameraBlocker: true,
+      doubleSided: true
+    };
+    const wallMaterial = mat(wallColor, 0.85, THREE.DoubleSide);
+    const dividerMaterial = mat(0xe7d2b5, 0.85, THREE.DoubleSide);
+
+    // Every floor has its own stairwell cell. Adjacent floors connect.
+    function gridNeighbors(index) {
+      const col = index % columns;
+      const row = Math.floor(index / columns);
+      const result = [];
+      if (col > 0) result.push(index - 1);
+      if (col < columns - 1) result.push(index + 1);
+      if (row > 0) result.push(index - columns);
+      if (row < rows - 1) result.push(index + columns);
+      return result;
+    }
+
+    const stairCells = [pick([0, 2, 3, 5])];
+    for (let floor = 1; floor < floorCount; floor++) {
+      let options = gridNeighbors(stairCells[floor - 1]);
+      if (floor > 1) {
+        const alternatives = options.filter(cell => cell !== stairCells[floor - 2]);
+        if (alternatives.length) options = alternatives;
+      }
+      stairCells.push(pick(options));
+    }
+
+    const roomRules = {
+      entryway: ["kitchen", "living", "stairs", "hall", "dining", "bathroom"],
+      stairs: ["entryway", "hall", "living", "kitchen", "library", "bedroom", "bathroom", "dining", "office", "laundry"],
+      bedroom: ["bathroom", "living", "hall", "office", "library"],
+      kitchen: ["dining", "entryway", "hall", "living", "bathroom", "stairs"],
+      bathroom: ["bedroom", "hall", "entryway", "kitchen", "laundry"],
+      living: ["entryway", "bedroom", "dining", "library", "hall", "stairs", "kitchen", "bathroom"],
+      dining: ["kitchen", "living", "entryway", "hall"],
+      library: ["living", "bedroom", "stairs", "hall", "office"],
+      office: ["bedroom", "library", "hall"],
+      laundry: ["bathroom", "kitchen", "hall"],
+      hall: ["entryway", "stairs", "bedroom", "kitchen", "bathroom", "living", "dining", "library", "office", "laundry"]
+    };
+
+    function canNeighbor(a, b) {
+      if (a === "stairs" || b === "stairs") return true;
+      return !!roomRules[a]?.includes(b) && !!roomRules[b]?.includes(a);
+    }
+
+    function makeRoomGrid(floor) {
+      const grid = Array(6).fill(null);
+      grid[stairCells[floor]] = "stairs";
+      if (floor === 0) grid[1] = "entryway";
+
+      const required = floor === 0 ? ["bedroom", "kitchen"] : [];
+      const roomChoices = [
+        "bedroom", "kitchen", "bathroom", "living",
+        "dining", "library", "office", "laundry", "hall"
+      ];
+
+      function solve(index, remainingRequired) {
+        if (index >= grid.length) return remainingRequired.length === 0;
+
+        if (grid[index] !== null) {
+          const left = index % columns > 0 ? grid[index - 1] : null;
+          const above = index >= columns ? grid[index - columns] : null;
+          if ([left, above].filter(Boolean).some(
+            neighbor => !canNeighbor(grid[index], neighbor)
+          )) return false;
+          return solve(index + 1, remainingRequired);
+        }
+
+        for (const room of shuffle(roomChoices)) {
+          const left = index % columns > 0 ? grid[index - 1] : null;
+          const above = index >= columns ? grid[index - columns] : null;
+          if ([left, above].filter(Boolean).some(
+            neighbor => !canNeighbor(room, neighbor)
+          )) continue;
+
+          grid[index] = room;
+          const nextRequired = remainingRequired.filter(item => item !== room);
+          if (solve(index + 1, nextRequired)) return true;
+          grid[index] = null;
+        }
+        return false;
+      }
+
+      if (solve(0, required)) return grid;
+
+      const fallback = Array(6).fill("hall");
+      fallback[stairCells[floor]] = "stairs";
+      if (floor === 0) {
+        fallback[1] = "entryway";
+        const bedroomIndex = fallback.findIndex((_, i) => i !== 1 && i !== stairCells[0]);
+        fallback[bedroomIndex] = "bedroom";
+        const kitchenIndex = fallback.findIndex((_, i) =>
+          i !== 1 && i !== stairCells[0] && i !== bedroomIndex
+        );
+        fallback[kitchenIndex] = "kitchen";
+      }
+      return fallback;
+    }
+
+    const roomGrids = Array.from({ length: floorCount }, (_, floor) =>
+      makeRoomGrid(floor)
+    );
+
+    function roomCenter(index, floor) {
+      const col = index % columns;
+      const row = Math.floor(index / columns);
+      return {
+        x: -halfW + roomW * (col + 0.5),
+        z: -halfD + roomD * (row + 0.5),
+        y: floor * floorHeight
+      };
+    }
+
+    box("ground floor", [houseW, 0.3, houseD], [0, -0.15, 0], floorColor);
+    box("large lawn", [170, 0.12, 145], [0, -0.25, -85], 0x82a76b);
+
+    // Leave floor openings for stair transitions.
+    for (let floor = 1; floor < floorCount; floor++) {
+      for (let index = 0; index < 6; index++) {
+        if (index === stairCells[floor] || index === stairCells[floor - 1]) continue;
+        const center = roomCenter(index, floor);
+        box(
+          `floor ${floor + 1} room ${index + 1}`,
+          [roomW, 0.28, roomD],
+          [center.x, center.y - 0.14, center.z],
+          floorColor,
+          { solid: true, walkable: true }
+        );
+      }
+
+      const landing = roomCenter(stairCells[floor], floor);
+      box(
+        `stair landing ${floor + 1}`,
+        [3.4, 0.22, 3.4],
+        [landing.x, landing.y - 0.11, landing.z],
+        0x986849,
+        { solid: true, walkable: true }
+      );
+    }
+
+    // Exterior walls on every floor; leave a front entrance at ground level.
+    const entryCenterX = roomCenter(1, 0).x;
+    const entranceWidth = 2.8;
+    const entranceMinX = entryCenterX - entranceWidth / 2;
+    const entranceMaxX = entryCenterX + entranceWidth / 2;
+
+    for (let floor = 0; floor < floorCount; floor++) {
+      const baseY = floor * floorHeight;
+      const centerY = baseY + wallHeight / 2;
+
+      box("back exterior wall", [houseW, wallHeight, 0.35],
+        [0, centerY, halfD], wallMaterial, wallOptions);
+      box("left exterior wall", [0.35, wallHeight, houseD],
+        [-halfW, centerY, 0], wallMaterial, wallOptions);
+      box("right exterior wall", [0.35, wallHeight, houseD],
+        [halfW, centerY, 0], wallMaterial, wallOptions);
+
+      if (floor === 0) {
+        box("front exterior left", [entranceMinX + halfW, wallHeight, 0.35],
+          [(entranceMinX - halfW) / 2, centerY, -halfD], wallMaterial, wallOptions);
+        box("front exterior right", [halfW - entranceMaxX, wallHeight, 0.35],
+          [(entranceMaxX + halfW) / 2, centerY, -halfD], wallMaterial, wallOptions);
+      } else {
+        box("upper front exterior wall", [houseW, wallHeight, 0.35],
+          [0, centerY, -halfD], wallMaterial, wallOptions);
+      }
+    }
+
+    const doorWidth = 2.2;
+    const doorHeight = 3.25;
+    const doorThickness = 0.14;
+
+    function addDoor(hingeX, baseY, hingeZ, yaw, exterior = false) {
+      const pivot = new THREE.Group();
+      pivot.position.set(hingeX, baseY, hingeZ);
+      pivot.rotation.y = yaw;
+      scene.add(pivot);
+
+      const panel = new THREE.Mesh(
+        new THREE.BoxGeometry(doorWidth, doorHeight, doorThickness),
+        mat(pick([0x8b5e3c, 0x9b6948, 0x70472e, 0xa57955]))
+      );
+      panel.position.set(doorWidth / 2, doorHeight / 2, 0);
+      panel.castShadow = true;
+      panel.receiveShadow = true;
+      pivot.add(panel);
+      cameraBlockers.push(panel);
+
+      doors.push({
+        pivot, panel, hingeX, hingeZ, baseY, yaw,
+        angle: 0, targetAngle: 0,
+        width: doorWidth, thickness: doorThickness,
+        height: doorHeight, exterior
+      });
+    }
+
+    function addWallX(x, zCenter, floor, kind = "door") {
+      const baseY = floor * floorHeight;
+      const centerY = baseY + wallHeight / 2;
+      const openingWidth = kind === "stair" ? 2.8 : doorWidth;
+      const segmentLength = (roomD - openingWidth) / 2;
+
+      box("room wall segment", [0.3, wallHeight, segmentLength],
+        [x, centerY, zCenter - (openingWidth + segmentLength) / 2],
+        dividerMaterial, wallOptions);
+      box("room wall segment", [0.3, wallHeight, segmentLength],
+        [x, centerY, zCenter + (openingWidth + segmentLength) / 2],
+        dividerMaterial, wallOptions);
+
+      if (kind === "door") addDoor(x, baseY, zCenter - doorWidth / 2, -Math.PI / 2);
+    }
+
+    function addWallZ(z, xCenter, floor, kind = "door") {
+      const baseY = floor * floorHeight;
+      const centerY = baseY + wallHeight / 2;
+      const openingWidth = kind === "stair" ? 2.8 : doorWidth;
+      const segmentLength = (roomW - openingWidth) / 2;
+
+      box("room wall segment", [segmentLength, wallHeight, 0.3],
+        [xCenter - (openingWidth + segmentLength) / 2, centerY, z],
+        dividerMaterial, wallOptions);
+      box("room wall segment", [segmentLength, wallHeight, 0.3],
+        [xCenter + (openingWidth + segmentLength) / 2, centerY, z],
+        dividerMaterial, wallOptions);
+
+      if (kind === "door") addDoor(xCenter - doorWidth / 2, baseY, z, 0);
+    }
+
+    function isPair(a, b, first, second) {
+      return (a === first && b === second) || (a === second && b === first);
+    }
+
+    function isStairConnection(floor, a, b) {
+      if (floor > 0 && isPair(a, b, stairCells[floor - 1], stairCells[floor])) return true;
+      if (floor < floorCount - 1 && isPair(a, b, stairCells[floor], stairCells[floor + 1])) return true;
+      return false;
+    }
+
+    // Front entry door.
+    addDoor(entranceMinX, 0, -halfD, 0, true);
+
+    // Interior walls, doors, and stair connections.
+    for (let floor = 0; floor < floorCount; floor++) {
+      const grid = roomGrids[floor];
+
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < columns - 1; col++) {
+          const aIndex = row * columns + col;
+          const bIndex = aIndex + 1;
+          const a = grid[aIndex];
+          const b = grid[bIndex];
+          const x = -halfW + roomW * (col + 1);
+          const z = -halfD + roomD * (row + 0.5);
+
+          if (isStairConnection(floor, aIndex, bIndex)) {
+            addWallX(x, z, floor, "stair");
+          } else if (canNeighbor(a, b)) {
+            addWallX(x, z, floor, "door");
+          } else {
+            box("closed room wall", [0.3, wallHeight, roomD],
+              [x, floor * floorHeight + wallHeight / 2, z],
+              dividerMaterial, wallOptions);
+          }
+        }
+      }
+
+      for (let col = 0; col < columns; col++) {
+        const aIndex = col;
+        const bIndex = columns + col;
+        const a = grid[aIndex];
+        const b = grid[bIndex];
+        const x = -halfW + roomW * (col + 0.5);
+
+        if (isStairConnection(floor, aIndex, bIndex)) {
+          addWallZ(0, x, floor, "stair");
+        } else if (canNeighbor(a, b)) {
+          addWallZ(0, x, floor, "door");
+        } else {
+          box("closed room wall", [roomW, wallHeight, 0.3],
+            [x, floor * floorHeight + wallHeight / 2, 0],
+            dividerMaterial, wallOptions);
+        }
+      }
+    }
+
+    // Stair flights connect each floor's separately randomized stair cell.
+    for (let floor = 0; floor < floorCount - 1; floor++) {
+      const start = roomCenter(stairCells[floor], floor);
+      const end = roomCenter(stairCells[floor + 1], floor + 1);
+      const dx = end.x - start.x;
+      const dz = end.z - start.z;
+      const distance = Math.hypot(dx, dz);
+      const count = 24;
+      const width = 1.8;
+      const depth = distance / count;
+      const rise = floorHeight / count;
+      const alongX = Math.abs(dx) > Math.abs(dz);
+
+      for (let i = 0; i < count; i++) {
+        const t = (i + 0.5) / count;
+        const size = alongX
+          ? [depth + 0.04, rise, width]
+          : [width, rise, depth + 0.04];
+
+        box(
+          `stair ${floor + 1}-${i + 1}`,
+          size,
+          [
+            start.x + dx * t,
+            floor * floorHeight + (i + 1) * rise - rise / 2,
+            start.z + dz * t
+          ],
+          i % 2 ? 0x986849 : 0x82563c,
+          { solid: true, walkable: true }
+        );
+      }
+    }
+
+    function decorateRoom(type, center) {
+      const { x, z, y } = center;
+
+      switch (type) {
+        case "bedroom":
+          box("bed frame", [4.8, 0.55, 5], [x, y + 0.28, z + 1], 0x70472e, { solid: true });
+          box("mattress", [4.6, 0.3, 4.8], [x, y + 0.7, z + 1], 0xd9e6ed, { solid: true });
+          box("bed blanket", [2.4, 0.18, 2], [x, y + 0.94, z], 0x7797b0, { solid: true });
+          box("pillow", [2.4, 0.25, 0.9], [x, y + 0.98, z + 2.8], 0xffffff, { solid: true });
+          break;
+        case "kitchen":
+          box("kitchen counter", [5.8, 1, 1.2], [x, y + 0.5, z + 4.6], 0x9a6849, { solid: true });
+          box("countertop", [6, 0.16, 1.4], [x, y + 1.08, z + 4.6], 0xe8dfce, { solid: true });
+          box("kitchen island", [4, 1, 1.5], [x, y + 0.5, z], 0xb07d57, { solid: true });
+          box("island top", [4.2, 0.16, 1.7], [x, y + 1.08, z], 0xe8dfce, { solid: true });
+          break;
+        case "living":
+          box("sofa", [5, 0.75, 2], [x, y + 0.38, z + 2], pick([0x5d9277, 0x7892ad, 0xa57965]), { solid: true });
+          box("sofa back", [5, 1.4, 0.4], [x, y + 1.3, z + 2.8], 0x5d9277, { solid: true, walkable: false });
+          box("coffee table", [3.8, 0.2, 1.8], [x, y + 0.9, z - 2], 0x70472e, { solid: true });
+          break;
+        case "dining":
+          box("dining table", [4.2, 0.2, 2.6], [x, y + 1.05, z], 0x70472e, { solid: true });
+          for (const dx of [-2.5, 2.5]) {
+            box("dining chair", [0.9, 0.8, 0.9], [x + dx, y + 0.4, z], 0x5b7791, { solid: true });
+          }
+          break;
+        case "bathroom":
+          box("bath tub", [4.2, 0.8, 2], [x, y + 0.4, z + 2], 0xb9d8df, { solid: true });
+          box("bathroom cabinet", [2.6, 0.9, 1], [x + 4, y + 0.45, z - 3], 0xe8dfce, { solid: true });
+          break;
+        case "library":
+          box("bookcase", [4.6, 3.1, 0.65], [x, y + 1.55, z + 5], 0x70472e, { solid: true, walkable: false });
+          box("reading chair", [1.8, 0.8, 1.8], [x - 3, y + 0.4, z], 0x6c8975, { solid: true });
+          break;
+        case "office":
+          box("office desk", [4, 0.2, 2], [x, y + 1.05, z], 0x70472e, { solid: true });
+          box("office chair", [1, 0.8, 1], [x, y + 0.4, z - 2], 0x5b7791, { solid: true });
+          break;
+        case "laundry":
+          box("laundry counter", [4.4, 0.9, 1.4], [x, y + 0.45, z + 3.5], 0x8c9da6, { solid: true });
+          box("laundry basket", [1.2, 0.7, 1.2], [x + 3.5, y + 0.35, z - 2], 0xd5c29b, { solid: true });
+          break;
+        case "entryway":
+          box("entry rug", [5, 0.06, 3], [x, y + 0.04, z], 0xc86d54);
+          box("entry bench", [2.8, 0.55, 0.9], [x - 3.5, y + 0.28, z + 3], 0x70472e, { solid: true });
+          break;
+        case "stairs":
+          box("stair landing rug", [2.8, 0.05, 2.8], [x, y + 0.03, z], 0x6b8eb2);
+          break;
+        default:
+          box("room rug", [5, 0.06, 4], [x, y + 0.04, z], 0x9b805f);
+      }
+    }
+
+    roomGrids.forEach((grid, floor) => {
+      grid.forEach((type, index) => decorateRoom(type, roomCenter(index, floor)));
+    });
+
+    // Roof and ceiling.
+    box(
+      "solid roof ceiling",
+      [houseW + 1, 0.45, houseD + 1],
+      [0, roofY, 0],
+      pick([0x704b3a, 0x6d554b, 0x805642]),
+      { solid: true, walkable: false, cameraBlocker: true, doubleSided: true }
+    );
+
+    // Windows.
+    const trim = 0xf4ead8;
+    const glass = new THREE.MeshStandardMaterial({
+      color: 0x8dd4f1,
+      emissive: 0x183443,
+      roughness: 0.3,
+      side: THREE.DoubleSide
+    });
+
+    for (const x of [-halfW * 0.65, 0, halfW * 0.65]) {
+      box("window glass", [4, 2.2, 0.1], [x, 2.9, halfD - 0.23], glass);
+      box("window sill", [4.3, 0.16, 0.35], [x, 1.75, halfD - 0.45], trim);
+      box("window divider", [0.1, 2.3, 0.15], [x, 2.9, halfD - 0.45], trim);
+    }
+
+    // Yard decorations.
+    box("patio", [24, 0.18, 14], [0, -0.08, -halfD - 9], 0xc8b393);
+    box("garden path", [5, 0.08, 48], [0, -0.14, -halfD - 31], 0xd5c29b);
+
+    const pond = new THREE.Mesh(
+      new THREE.CylinderGeometry(7, 7, 0.12, 32),
+      new THREE.MeshStandardMaterial({ color: 0x4aa6b8, roughness: 0.25 })
+    );
+    pond.position.set(-halfW - 18, -0.12, -halfD - 29);
+    scene.add(pond);
+
+    const fenceBack = yardBounds.minZ - 2;
+    for (let x = -78; x <= 78; x += 3) {
+      box("fence post", [0.2, 1.6, 0.2], [x, 0.65, fenceBack], 0xead8b8, { solid: true, walkable: false });
+    }
+    box("fence rail", [158, 0.16, 0.16], [0, 0.55, fenceBack], 0xead8b8);
+    box("fence rail", [158, 0.16, 0.16], [0, 1.1, fenceBack], 0xead8b8);
+    box("left yard fence", [0.16, 1.6, 130], [-78, 0.65, -82], 0xead8b8, { solid: true, walkable: false });
+    box("right yard fence", [0.16, 1.6, 130], [78, 0.65, -82], 0xead8b8, { solid: true, walkable: false });
+
+    function addTree(x, z, style) {
+      const trunkHeight = style === "pine" ? 4.2 : random(2.5, 4);
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.45, trunkHeight, 12),
+        mat(style === "birch" ? 0xd8d1bd : 0x755132)
+      );
+      trunk.position.set(x, trunkHeight / 2, z);
+      trunk.castShadow = true;
+      scene.add(trunk);
+
+      if (style === "pine") {
+        for (let i = 0; i < 3; i++) {
+          const crown = new THREE.Mesh(
+            new THREE.ConeGeometry(1.8 - i * 0.25, 2.8, 10),
+            mat(0x376d4b)
+          );
+          crown.position.set(x, trunkHeight - 0.3 + i * 0.9, z);
+          crown.castShadow = true;
+          scene.add(crown);
+        }
+      } else {
+        const crown = new THREE.Mesh(
+          new THREE.SphereGeometry(style === "round" ? 2.2 : 1.7, 16, 12),
+          mat(style === "birch" ? 0x719b56 : pick([0x4f8a55, 0x5c9957, 0x668d4d]))
+        );
+        crown.position.set(x, trunkHeight + 0.8, z);
+        crown.castShadow = true;
+        scene.add(crown);
+      }
+
+      solids.push({
+        minX: x - 0.48, maxX: x + 0.48,
+        minY: 0, maxY: trunkHeight,
+        minZ: z - 0.48, maxZ: z + 0.48,
+        walkable: false
+      });
+    }
+
+    for (let i = 0; i < 24; i++) {
+      addTree(
+        random(-70, 70),
+        random(yardBounds.minZ + 7, yardBounds.maxZ - 8),
+        pick(["round", "pine", "birch"])
+      );
+    }
+
+    for (let i = 0; i < 7; i++) {
+      const x = random(-55, 55);
+      const z = random(yardBounds.minZ + 10, yardBounds.maxZ - 8);
+      const type = pick(["doghouse", "gazebo", "shed", "bench"]);
+
+      if (type === "doghouse") {
+        box("little house", [3.2, 1.8, 3], [x, 0.9, z], 0xb66e46, { solid: true, cameraBlocker: true });
+        box("little house roof", [3.7, 0.22, 3.4], [x, 1.9, z], 0x70472e, { solid: true });
+      } else if (type === "shed") {
+        box("garden shed", [4.5, 2.6, 4], [x, 1.3, z], 0x9a6849, { solid: true, cameraBlocker: true });
+        box("shed roof", [5, 0.2, 4.5], [x, 2.7, z], 0x70472e, { solid: true });
+      } else if (type === "gazebo") {
+        box("gazebo floor", [5, 0.18, 4], [x, 0.09, z], 0xc8b393, { solid: true });
+        for (const dx of [-2, 2]) {
+          for (const dz of [-1.5, 1.5]) {
+            box("gazebo post", [0.18, 2.5, 0.18], [x + dx, 1.35, z + dz], 0x70472e, { solid: true });
+          }
+        }
+        box("gazebo roof", [5.5, 0.25, 4.5], [x, 2.7, z], 0x9a5545, { solid: true });
+      } else {
+        box("garden bench", [3, 0.5, 0.8], [x, 0.45, z], 0x70472e, { solid: true });
+      }
+    }
+
+    // Pushable balls.
+    const ballColors = [0xe85d5d, 0xffd34e, 0x4db8d3, 0xb477d1, 0xf28a45];
+
+    for (let i = 0; i < 12; i++) {
+      const radius = random(0.35, 0.65);
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(radius, 20, 16),
+        mat(pick(ballColors), 0.42)
+      );
+      const spawn = keepInYard(
+        random(-25, 25),
+        random(yardBounds.maxZ - 45, yardBounds.maxZ - 10)
+      );
+      mesh.position.set(spawn.x, radius, spawn.z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      balls.push({ mesh, radius, vx: random(-1, 1), vz: random(-1, 1), held: false });
+    }
+
+    // Simple wandering cats.
+    function makeNpcCat(x, z, color) {
+      const group = new THREE.Group();
+      const spawn = keepInYard(x, z);
+      group.position.set(spawn.x, 0, spawn.z);
+      scene.add(group);
+
+      const coat = mat(color);
+      const belly = mat(0xf2c991);
+      const eyeWhite = mat(0xffffff, 0.45);
+      const pupil = mat(0x211c1a, 0.4);
+      const noseMaterial = mat(0xd87883, 0.45);
+      const whiskerMaterial = mat(0x493a35);
+
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), coat);
+      body.scale.set(0.8, 0.7, 1.2);
+      body.position.y = 0.55;
+      body.castShadow = true;
+      group.add(body);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 18, 14), coat);
+      head.position.set(0, 0.77, 0.48);
+      head.castShadow = true;
+      group.add(head);
+
+      for (const x of [-0.19, 0.19]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.28, 4), coat);
+        ear.position.set(x, 1.05, 0.47);
+        ear.rotation.y = Math.PI / 4;
+        group.add(ear);
+
+        const inner = new THREE.Mesh(
+          new THREE.ConeGeometry(0.065, 0.17, 4),
+          noseMaterial
+        );
+        inner.position.set(x, 1.045, 0.53);
+        inner.rotation.y = Math.PI / 4;
+        group.add(inner);
+      }
+
+      for (const x of [-0.115, 0.115]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 10), eyeWhite);
+        eye.position.set(x, 0.82, 0.735);
+        eye.scale.set(1, 1, 0.45);
+        group.add(eye);
+
+        const iris = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), pupil);
+        iris.position.set(x, 0.82, 0.765);
+        iris.scale.set(1, 1, 0.45);
+        group.add(iris);
+      }
+
+      for (const x of [-0.075, 0.075]) {
+        const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), belly);
+        muzzle.position.set(x, 0.66, 0.72);
+        muzzle.scale.set(1, 0.8, 0.6);
+        group.add(muzzle);
+      }
+
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), noseMaterial);
+      nose.position.set(0, 0.72, 0.79);
+      nose.scale.set(1, 0.75, 0.5);
+      group.add(nose);
+
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 2; i++) {
+          const whisker = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.008, 0.008, 0.36, 5),
+            whiskerMaterial
+          );
+          whisker.position.set(side * 0.23, 0.68 - i * 0.055, 0.72);
+          whisker.rotation.z = side * (Math.PI / 2 + (i ? -0.12 : 0.12));
+          whisker.rotation.x = Math.PI / 2;
+          group.add(whisker);
+        }
+      }
+
+      npcCats.push({
+        group,
+        direction: random(0, Math.PI * 2),
+        turnTimer: random(1, 5),
+        speed: random(0.7, 1.3),
+        held: false,
+        vx: 0, vz: 0, vy: 0,
+        thrownTime: 0
+      });
+    }
+
+    for (let i = 0; i < 4; i++) {
+      makeNpcCat(
+        random(-24, 24),
+        random(yardBounds.maxZ - 35, yardBounds.maxZ - 8),
+        pick([0xd58b4f, 0x55515b, 0xf0eee7, 0x9e704b])
+      );
+    }
+
+    // Player cat.
+    const cat = new THREE.Group();
+    scene.add(cat);
+
+    const fur = mat(0xd58b4f);
+    const lightFur = mat(0xf2c991);
+    const pink = mat(0xc96f70);
+    const dark = mat(0x382a26);
+    const eyeMat = mat(0x9dcc50, 0.35);
+    const legs = [];
+
+    function sphere(parent, radius, position, material, scale = [1, 1, 1]) {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 18, 14), material);
+      mesh.position.set(...position);
+      mesh.scale.set(...scale);
+      mesh.castShadow = true;
+      parent.add(mesh);
+      return mesh;
+    }
+
+    sphere(cat, 0.55, [0, 0.68, -0.05], fur, [0.78, 0.85, 1.25]);
+    sphere(cat, 0.39, [0, 0.94, 0.58], fur);
+    sphere(cat, 0.25, [0, 0.79, 0.88], lightFur, [1, 0.58, 0.72]);
+
+    for (const x of [-0.25, 0.25]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.42, 4), fur);
+      ear.position.set(x, 1.31, 0.56);
+      ear.rotation.y = Math.PI / 4;
+      cat.add(ear);
+
+      const inner = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.25, 4), pink);
+      inner.position.set(x, 1.31, 0.63);
+      inner.rotation.y = Math.PI / 4;
+      cat.add(inner);
+    }
+
+    for (const x of [-0.15, 0.15]) {
+      sphere(cat, 0.075, [x, 1.02, 0.91], eyeMat, [0.85, 1, 0.45]);
+      sphere(cat, 0.032, [x, 1.02, 0.944], dark, [0.8, 1, 0.4]);
+    }
+    sphere(cat, 0.055, [0, 0.84, 1.08], pink, [1, 0.7, 0.7]);
+
+    for (const x of [-0.34, 0.34]) {
+      for (const z of [-0.65, 0.55]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(x, 0.48, z);
+        cat.add(pivot);
+
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.36, 4, 8), fur);
+        leg.position.y = -0.22;
+        pivot.add(leg);
+        sphere(pivot, 0.13, [0, -0.43, 0.045], lightFur, [1.1, 0.6, 1.3]);
+        legs.push(pivot);
+      }
+    }
+
+    const tailCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.72, -0.92),
+      new THREE.Vector3(0, 1.02, -1.25),
+      new THREE.Vector3(0.05, 1.38, -1.4),
+      new THREE.Vector3(0.18, 1.58, -1.22)
+    ]);
+    cat.add(new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 20, 0.095, 8), fur));
+
+    const entry = roomCenter(1, 0);
+    cat.position.set(entry.x, 0, -halfD + 3.5);
+
+    let yaw = 0;
+    let pitch = 0.08;
+    renderer.domElement.addEventListener("click", () => {
+      if (menu.classList.contains("hidden")) renderer.domElement.requestPointerLock();
+    });
+
+    document.addEventListener("mousemove", (event) => {
+      if (document.pointerLockElement !== renderer.domElement) return;
+      yaw += event.movementX * 0.0025;
+      pitch = THREE.MathUtils.clamp(pitch - event.movementY * 0.0015, -0.25, 0.65);
+    });
+
+    document.addEventListener("pointerlockchange", () => {
+      document.querySelector("#hint").textContent =
+        document.pointerLockElement === renderer.domElement
+          ? "Mouse captured · press Esc to release"
+          : "Click to capture the mouse. E interacts with nearby things!";
+    });
+
+    const keys = new Set();
+    const playerRadius = 0.38;
+    const catHeight = 1.35;
+    const stepHeight = 0.36;
+    let verticalVelocity = 0;
+    let onGround = true;
+    let walkTime = 0;
+    let wallContactTime = 0;
+    let footstepTimer = 0;
+    const wallNormal = new THREE.Vector2();
+    let heldObject = null;
+
+    function overlaps(x, z, solid, radius = playerRadius) {
+      const nearestX = THREE.MathUtils.clamp(x, solid.minX, solid.maxX);
+      const nearestZ = THREE.MathUtils.clamp(z, solid.minZ, solid.maxZ);
+      const dx = x - nearestX;
+      const dz = z - nearestZ;
+      return dx * dx + dz * dz < radius * radius;
+    }
+
+    function doorCollision(x, z, feetY, door) {
+      if (feetY >= door.baseY + door.height) return false;
+      const point = new THREE.Vector3(x, feetY + catHeight * 0.5, z);
+      door.pivot.updateMatrixWorld(true);
+      const local = door.pivot.worldToLocal(point);
+      return local.x >= -playerRadius &&
+        local.x <= door.width + playerRadius &&
+        Math.abs(local.z) < door.thickness / 2 + playerRadius;
+    }
+
+    function collisionAt(x, z, feetY) {
+      let stepTo = null;
+
+      for (const solid of solids) {
+        if (feetY >= solid.maxY - 0.05 || feetY + catHeight <= solid.minY) continue;
+        if (!overlaps(x, z, solid)) continue;
+
+        if (
+          solid.walkable &&
+          solid.maxY >= feetY - 0.08 &&
+          solid.maxY <= feetY + stepHeight
+        ) {
+          stepTo = Math.max(stepTo ?? feetY, solid.maxY);
+          continue;
+        }
+
+        let nx = x - (solid.minX + solid.maxX) / 2;
+        let nz = z - (solid.minZ + solid.maxZ) / 2;
+        const length = Math.hypot(nx, nz) || 1;
+        return { blocked: true, nx: nx / length, nz: nz / length };
+      }
+
+      for (const door of doors) {
+        if (doorCollision(x, z, feetY, door)) {
+          return { blocked: true, nx: 0, nz: 1, door };
+        }
+      }
+      return { blocked: false, stepTo };
+    }
+
+    function pushNearbyDoors(x, z, dx, dz) {
+      for (const door of doors) {
+        const center = door.panel.getWorldPosition(new THREE.Vector3());
+        if (Math.hypot(center.x - x, center.z - z) > 2.1) continue;
+
+        const side = Math.sin(door.yaw) * (z - door.hingeZ) +
+                     Math.cos(door.yaw) * (x - door.hingeX);
+        const approach = dx * Math.cos(door.yaw) - dz * Math.sin(door.yaw);
+        const direction = (side >= 0 ? 1 : -1) * (approach >= 0 ? 1 : -1);
+        door.targetAngle = direction * 1.35;
+      }
+    }
+
+    function collidesWithNpc(x, z) {
+      for (const npc of npcCats) {
+        if (npc.held) continue;
+        const p = npc.group.position;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const distance = Math.hypot(dx, dz);
+
+        if (distance < 0.85) {
+          const nx = distance > 0.001 ? dx / distance : 1;
+          const nz = distance > 0.001 ? dz / distance : 0;
+          const moved = keepInYard(
+            p.x - nx * (0.85 - distance),
+            p.z - nz * (0.85 - distance)
+          );
+          p.x = moved.x;
+          p.z = moved.z;
+          npc.direction = Math.atan2(-nx, -nz);
+          npc.turnTimer = 1.5;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function resolveCircleCollision(a, b, radiusA, radiusB, bounce = 0.8) {
+      let dx = b.x - a.x;
+      let dz = b.z - a.z;
+      let distance = Math.hypot(dx, dz);
+      const minimumDistance = radiusA + radiusB;
+
+      if (distance >= minimumDistance) return;
+      if (distance < 0.001) {
+        dx = 1;
+        dz = 0;
+        distance = 1;
+      }
+
+      const nx = dx / distance;
+      const nz = dz / distance;
+      const overlap = minimumDistance - distance;
+      const shareA = radiusB / minimumDistance;
+      const shareB = radiusA / minimumDistance;
+
+      a.x -= nx * overlap * shareA;
+      a.z -= nz * overlap * shareA;
+      b.x += nx * overlap * shareB;
+      b.z += nz * overlap * shareB;
+
+      if (
+        a.vx !== undefined && a.vz !== undefined &&
+        b.vx !== undefined && b.vz !== undefined
+      ) {
+        const relativeVelocity = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+        if (relativeVelocity < 0) {
+          const impulse = -(1 + bounce) * relativeVelocity * 0.5;
+          a.vx -= impulse * nx;
+          a.vz -= impulse * nz;
+          b.vx += impulse * nx;
+          b.vz += impulse * nz;
+        }
+      }
+    }
+
+    function nearestInteractable() {
+      let nearest = null;
+      let nearestDistance = 3.2;
+
+      function consider(type, item, x, z) {
+        const distance = Math.hypot(cat.position.x - x, cat.position.z - z);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearest = { type, item };
+        }
+      }
+
+      for (const door of doors) {
+        const center = door.panel.getWorldPosition(new THREE.Vector3());
+        consider("door", door, center.x, center.z);
+      }
+      for (const ball of balls) {
+        if (!ball.held) consider("ball", ball, ball.mesh.position.x, ball.mesh.position.z);
+      }
+      for (const npc of npcCats) {
+        if (!npc.held) consider("cat", npc, npc.group.position.x, npc.group.position.z);
+      }
+      return nearest;
+    }
+
+    function interact() {
+      if (heldObject) {
+        const forwardX = -Math.sin(yaw);
+        const forwardZ = Math.cos(yaw);
+        const throwX = cat.position.x + forwardX * 1.1;
+        const throwZ = cat.position.z + forwardZ * 1.1;
+
+        if (heldObject.type === "ball") {
+          const ball = heldObject.item;
+          ball.held = false;
+          ball.mesh.position.set(throwX, cat.position.y + 0.9, throwZ);
+          ball.vx = forwardX * 8;
+          ball.vz = forwardZ * 8;
+        } else {
+          const npc = heldObject.item;
+          npc.held = false;
+          npc.group.position.set(throwX, cat.position.y + 0.3, throwZ);
+          npc.vx = forwardX * 6;
+          npc.vz = forwardZ * 6;
+          npc.vy = 5;
+          npc.thrownTime = 0.9;
+          npc.direction = Math.atan2(forwardX, forwardZ);
+        }
+
+        heldObject = null;
+        playThrowSound();
+        return;
+      }
+
+      const target = nearestInteractable();
+      if (!target) return;
+
+      if (target.type === "door") {
+        const door = target.item;
+        door.targetAngle = Math.abs(door.angle) > 0.7 ? 0 : 1.35;
+      } else if (target.type === "ball") {
+        target.item.held = true;
+        heldObject = target;
+      } else if (target.type === "cat") {
+        target.item.held = true;
+        target.item.thrownTime = 0;
+        heldObject = target;
+      }
+      playInteractSound();
+    }
+
+    function updateHeldObject() {
+      if (!heldObject) return;
+
+      const forwardX = -Math.sin(yaw);
+      const forwardZ = Math.cos(yaw);
+      const holdX = cat.position.x + forwardX;
+      const holdZ = cat.position.z + forwardZ;
+      const holdY = cat.position.y + 1.05;
+
+      if (heldObject.type === "ball") {
+        const ball = heldObject.item;
+        ball.mesh.position.set(holdX, holdY, holdZ);
+        ball.vx = ball.vz = 0;
+      } else {
+        const npc = heldObject.item;
+        npc.group.position.set(holdX, holdY - 0.35, holdZ);
+        npc.group.rotation.y = yaw;
+        npc.vx = npc.vy = npc.vz = 0;
+      }
+    }
+
+    addEventListener("keydown", (event) => {
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) {
+        event.preventDefault();
+      }
+      keys.add(event.code);
+
+      if (event.code === "KeyE" && !event.repeat) interact();
+
+      if (event.code === "Space") {
+        if (onGround) {
+          verticalVelocity = 7.5;
+          onGround = false;
+          playJumpSound();
+        } else if (wallContactTime > 0) {
+          verticalVelocity = 8.2;
+          cat.position.x += wallNormal.x * 0.45;
+          cat.position.z += wallNormal.y * 0.45;
+          wallContactTime = 0;
+          playWallJumpSound();
+        }
+      }
+    });
+
+    addEventListener("keyup", event => keys.delete(event.code));
+    addEventListener("blur", () => keys.clear());
+
+    function updateDoors(dt) {
+      for (const door of doors) {
+        door.angle += (door.targetAngle - door.angle) * Math.min(1, dt * 5);
+        door.pivot.rotation.y = door.yaw + door.angle;
+        door.targetAngle *= Math.max(0, 1 - dt * 0.15);
+      }
+    }
+
+    function updateBalls(dt) {
+      for (const ball of balls) {
+        if (ball.held) continue;
+
+        const p = ball.mesh.position;
+        const dx = p.x - cat.position.x;
+        const dz = p.z - cat.position.z;
+        const distance = Math.hypot(dx, dz);
+        const minimumDistance = ball.radius + 0.6;
+
+        if (distance < minimumDistance && distance > 0.001) {
+          const nx = dx / distance;
+          const nz = dz / distance;
+          const overlap = minimumDistance - distance;
+          p.x += nx * overlap;
+          p.z += nz * overlap;
+          ball.vx += nx * 8 * dt;
+          ball.vz += nz * 8 * dt;
+        }
+      }
+
+      for (const npc of npcCats) {
+        if (npc.held) continue;
+        for (const ball of balls) {
+          if (ball.held) continue;
+          const p = ball.mesh.position;
+          const dx = p.x - npc.group.position.x;
+          const dz = p.z - npc.group.position.z;
+          const distance = Math.hypot(dx, dz);
+          const minimumDistance = ball.radius + 0.48;
+
+          if (distance < minimumDistance && distance > 0.001) {
+            const nx = dx / distance;
+            const nz = dz / distance;
+            const overlap = minimumDistance - distance;
+            p.x += nx * overlap;
+            p.z += nz * overlap;
+            ball.vx += nx * 5 * dt;
+            ball.vz += nz * 5 * dt;
+            npc.direction = Math.atan2(nx, nz);
+            npc.turnTimer = 2;
+          }
+        }
+      }
+
+      for (const ball of balls) {
+        if (ball.held) continue;
+        const p = ball.mesh.position;
+        p.x += ball.vx * dt;
+        p.z += ball.vz * dt;
+        ball.vx *= Math.max(0, 1 - dt * 0.8);
+        ball.vz *= Math.max(0, 1 - dt * 0.8);
+
+        const bounded = keepInYard(p.x, p.z);
+        if (bounded.x !== p.x) ball.vx *= -0.7;
+        if (bounded.z !== p.z) ball.vz *= -0.7;
+        p.x = bounded.x;
+        p.z = bounded.z;
+      }
+
+      for (let i = 0; i < balls.length; i++) {
+        for (let j = i + 1; j < balls.length; j++) {
+          const a = balls[i];
+          const b = balls[j];
+          if (a.held || b.held) continue;
+
+          const stateA = {
+            get x() { return a.mesh.position.x; },
+            set x(v) { a.mesh.position.x = v; },
+            get z() { return a.mesh.position.z; },
+            set z(v) { a.mesh.position.z = v; },
+            get vx() { return a.vx; },
+            set vx(v) { a.vx = v; },
+            get vz() { return a.vz; },
+            set vz(v) { a.vz = v; }
+          };
+          const stateB = {
+            get x() { return b.mesh.position.x; },
+            set x(v) { b.mesh.position.x = v; },
+            get z() { return b.mesh.position.z; },
+            set z(v) { b.mesh.position.z = v; },
+            get vx() { return b.vx; },
+            set vx(v) { b.vx = v; },
+            get vz() { return b.vz; },
+            set vz(v) { b.vz = v; }
+          };
+          resolveCircleCollision(stateA, stateB, a.radius, b.radius, 0.85);
+        }
+      }
+
+      for (const ball of balls) {
+        if (ball.held) continue;
+        const bounded = keepInYard(ball.mesh.position.x, ball.mesh.position.z);
+        ball.mesh.position.x = bounded.x;
+        ball.mesh.position.z = bounded.z;
+        ball.mesh.rotation.x += ball.vz * dt / ball.radius;
+        ball.mesh.rotation.z -= ball.vx * dt / ball.radius;
+      }
+    }
+
+    function updateNpcCats(dt) {
+      for (const npc of npcCats) {
+        if (npc.held) continue;
+
+        if (npc.thrownTime > 0) {
+          npc.thrownTime -= dt;
+          npc.vy -= 14 * dt;
+          npc.group.position.x += npc.vx * dt;
+          npc.group.position.z += npc.vz * dt;
+          npc.group.position.y += npc.vy * dt;
+          npc.vx *= 0.985;
+          npc.vz *= 0.985;
+
+          const bounded = keepInYard(npc.group.position.x, npc.group.position.z);
+          npc.group.position.x = bounded.x;
+          npc.group.position.z = bounded.z;
+
+          if (npc.group.position.y <= 0) {
+            npc.group.position.y = 0;
+            npc.vy = 0;
+            npc.vx *= 0.55;
+            npc.vz *= 0.55;
+            npc.thrownTime = 0;
+          } else {
+            continue;
+          }
+        }
+
+        npc.turnTimer -= dt;
+        if (npc.turnTimer <= 0) {
+          npc.direction += random(-1.8, 1.8);
+          npc.turnTimer = random(1.5, 4.5);
+        }
+
+        let nearestBall = null;
+        let nearestDistance = 9;
+        for (const ball of balls) {
+          if (ball.held) continue;
+          const dx = ball.mesh.position.x - npc.group.position.x;
+          const dz = ball.mesh.position.z - npc.group.position.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearestBall = ball;
+          }
+        }
+
+        if (nearestBall && rand() < 0.03) {
+          npc.direction = Math.atan2(
+            nearestBall.mesh.position.x - npc.group.position.x,
+            nearestBall.mesh.position.z - npc.group.position.z
+          );
+        }
+
+        const dx = Math.sin(npc.direction) * npc.speed * dt;
+        const dz = Math.cos(npc.direction) * npc.speed * dt;
+        const nextX = npc.group.position.x + dx;
+        const nextZ = npc.group.position.z + dz;
+        const bounded = keepInYard(nextX, nextZ);
+
+        if (bounded.x !== nextX || bounded.z !== nextZ) {
+          npc.direction += Math.PI;
+        } else {
+          npc.group.position.x = nextX;
+          npc.group.position.z = nextZ;
+        }
+
+        npc.group.rotation.y = Math.atan2(dx, dz);
+      }
+
+      for (let i = 0; i < npcCats.length; i++) {
+        for (let j = i + 1; j < npcCats.length; j++) {
+          const aCat = npcCats[i];
+          const bCat = npcCats[j];
+          if (aCat.held || bCat.held) continue;
+
+          const a = aCat.group.position;
+          const b = bCat.group.position;
+          resolveCircleCollision(
+            { get x() { return a.x; }, set x(v) { a.x = v; },
+              get z() { return a.z; }, set z(v) { a.z = v; } },
+            { get x() { return b.x; }, set x(v) { b.x = v; },
+              get z() { return b.z; }, set z(v) { b.z = v; } },
+            0.43, 0.43, 0
+          );
+        }
+      }
+
+      for (const npc of npcCats) {
+        if (npc.held) continue;
+        const bounded = keepInYard(npc.group.position.x, npc.group.position.z);
+        npc.group.position.x = bounded.x;
+        npc.group.position.z = bounded.z;
+      }
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.04);
+
+      wallContactTime = Math.max(0, wallContactTime - dt);
+      updateDoors(dt);
+      updateBalls(dt);
+      updateNpcCats(dt);
+      updateHeldObject();
+
+      const forward =
+        (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) -
+        (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
+      const sideways =
+        (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0) -
+        (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0);
+
+      const moving = forward !== 0 || sideways !== 0;
+      const sprinting = keys.has("ShiftLeft") || keys.has("ShiftRight");
+      const speed = sprinting ? 7 : 4.3;
+
+      if (moving) {
+        const length = Math.hypot(forward, sideways);
+        const f = forward / length;
+        const s = sideways / length;
+        const dx = -Math.sin(yaw) * f + Math.cos(yaw) * s;
+        const dz = Math.cos(yaw) * f + Math.sin(yaw) * s;
+
+        pushNearbyDoors(cat.position.x, cat.position.z, dx, dz);
+
+        const nextX = cat.position.x + dx * speed * dt;
+        const hitX = collisionAt(nextX, cat.position.z, cat.position.y);
+        if (!hitX.blocked && !collidesWithNpc(nextX, cat.position.z)) {
+          cat.position.x = nextX;
+          if (hitX.stepTo !== null) {
+            cat.position.y = hitX.stepTo;
+            verticalVelocity = 0;
+            onGround = true;
+          }
+        } else if (hitX.blocked) {
+          if (hitX.door) hitX.door.targetAngle = 1.35;
+          wallNormal.set(hitX.nx, hitX.nz);
+          wallContactTime = 0.2;
+        }
+
+        const nextZ = cat.position.z + dz * speed * dt;
+        const hitZ = collisionAt(cat.position.x, nextZ, cat.position.y);
+        if (!hitZ.blocked && !collidesWithNpc(cat.position.x, nextZ)) {
+          cat.position.z = nextZ;
+          if (hitZ.stepTo !== null) {
+            cat.position.y = hitZ.stepTo;
+            verticalVelocity = 0;
+            onGround = true;
+          }
+        } else if (hitZ.blocked) {
+          if (hitZ.door) hitZ.door.targetAngle = 1.35;
+          wallNormal.set(hitZ.nx, hitZ.nz);
+          wallContactTime = 0.2;
+        }
+
+        cat.rotation.y = Math.atan2(dx, dz);
+        walkTime += dt * (sprinting ? 15 : 10);
+      }
+
+      if (moving && onGround) {
+        footstepTimer -= dt;
+        if (footstepTimer <= 0) {
+          playFootstepSound();
+          footstepTimer = sprinting ? 0.27 : 0.4;
+        }
+      } else {
+        footstepTimer = 0;
+      }
+
+      const wasGrounded = onGround;
+      const previousY = cat.position.y;
+      verticalVelocity -= 18 * dt;
+      cat.position.y += verticalVelocity * dt;
+
+      let landingY = 0;
+      if (verticalVelocity <= 0) {
+        for (const solid of solids) {
+          if (
+            solid.walkable &&
+            solid.maxY > landingY &&
+            previousY >= solid.maxY - 0.03 &&
+            cat.position.y <= solid.maxY &&
+            overlaps(cat.position.x, cat.position.z, solid)
+          ) {
+            landingY = solid.maxY;
+          }
+        }
+      }
+
+      if (cat.position.y <= landingY) {
+        cat.position.y = landingY;
+        verticalVelocity = 0;
+        if (!wasGrounded) playLandSound();
+        onGround = true;
+      } else {
+        onGround = false;
+      }
+
+      // Stop upward motion against floors and roof.
+      if (verticalVelocity > 0) {
+        for (const solid of solids) {
+          if (
+            overlaps(cat.position.x, cat.position.z, solid) &&
+            previousY + catHeight <= solid.minY &&
+            cat.position.y + catHeight > solid.minY
+          ) {
+            cat.position.y = solid.minY - catHeight;
+            verticalVelocity = 0;
+          }
+        }
+      }
+
+      cat.position.x = THREE.MathUtils.clamp(cat.position.x, -76, 76);
+      cat.position.z = THREE.MathUtils.clamp(cat.position.z, fenceBack + 2, halfD - 0.6);
+
+      legs.forEach((leg, i) => {
+        leg.rotation.x = moving && onGround
+          ? Math.sin(walkTime + (i % 2) * Math.PI) * 0.55
+          : 0;
+      });
+
+      // Follow camera shortens its arm before walls and doors.
+      const target = new THREE.Vector3(
+        cat.position.x,
+        cat.position.y + 0.9,
+        cat.position.z
+      );
+      const distance = 3.6;
+      const horizontal = Math.cos(pitch) * distance;
+      const desiredCamera = new THREE.Vector3(
+        target.x + Math.sin(yaw) * horizontal,
+        target.y + 1.5 + Math.sin(pitch) * distance,
+        target.z - Math.cos(yaw) * horizontal
+      );
+
+      const direction = desiredCamera.clone().sub(target);
+      const desiredDistance = direction.length();
+      direction.normalize();
+      raycaster.set(target, direction);
+      raycaster.far = desiredDistance;
+
+      const blockers = [...cameraBlockers, ...doors.map(door => door.panel)];
+      const hits = raycaster.intersectObjects(blockers, false);
+
+      if (hits.length) {
+        camera.position.copy(
+          target.clone().addScaledVector(direction, Math.max(0.45, hits[0].distance - 0.3))
+        );
+      } else {
+        camera.position.copy(desiredCamera);
+      }
+
+      camera.lookAt(target.x, target.y + 0.15, target.z);
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
